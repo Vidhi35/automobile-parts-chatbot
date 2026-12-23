@@ -24,6 +24,7 @@ from ..schemas import (
     StockUpdate,
 )
 from ..serializers import category_out, product_admin
+from ..uploads import MAX_PRODUCT_IMAGE_BYTES, save_product_image
 from ..services.products import (
     adjust_stock,
     bulk_upsert_products,
@@ -178,6 +179,26 @@ async def admin_bulk_upload(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Too many rows (max 5000 per upload).")
     result = bulk_upsert_products(db, rows, user_id=admin.id)
     return BulkUploadResult(**result)
+
+
+@router.post("/products/upload-image")
+async def admin_upload_product_image(file: UploadFile = File(...)) -> dict:
+    """Upload an admin product image and return its public URL.
+
+    Accepts JPG, PNG, WebP or GIF files up to 5 MB. The stored filename is
+    generated server-side; the client never controls the path.
+    """
+    content = await file.read(MAX_PRODUCT_IMAGE_BYTES + 1)
+    if len(content) > MAX_PRODUCT_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Image is too large. Maximum allowed size is 5 MB.",
+        )
+    try:
+        image_url = save_product_image(content)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"image_url": image_url}
 
 
 # ---------------------------------------------------------------------------

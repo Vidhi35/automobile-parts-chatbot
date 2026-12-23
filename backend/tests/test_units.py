@@ -22,10 +22,12 @@ from app.chatbot.nlu import (
 )
 from app.chatbot.search import load_active_products, search_catalog
 from app.config import settings
+from app.product_images import resolve_product_image_url
 from app.security import create_access_token, decode_access_token, hash_password, verify_password
 from app.seed_data import CATEGORIES, PRODUCTS
 from app.serializers import product_public
 from app.services.orders import generate_order_number, normalize_order_number
+from app.uploads import MAX_PRODUCT_IMAGE_BYTES, detect_image_extension, save_product_image
 
 
 # ===========================================================================
@@ -71,6 +73,34 @@ def test_jwt_roundtrip_and_rejection():
         algorithm="HS256",
     )
     assert decode_access_token(expired) is None
+
+
+# ===========================================================================
+# Product image helpers
+# ===========================================================================
+def test_product_image_upload_validation_and_storage(tmp_path):
+    assert detect_image_extension(b"\xff\xd8\xff\xe0" + b"0" * 8) == "jpg"
+    assert detect_image_extension(b"\x89PNG\r\n\x1a\n" + b"0" * 8) == "png"
+    assert detect_image_extension(b"RIFF\x10\x00\x00\x00WEBP" + b"0" * 8) == "webp"
+    assert detect_image_extension(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>") is None
+
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+    url = save_product_image(png, upload_dir=tmp_path)
+    assert re.fullmatch(r"/static/uploads/products/[0-9a-f]{32}\.png", url)
+    assert (tmp_path / url.rsplit("/", 1)[-1]).read_bytes() == png
+
+    for bad in (b"", b"<svg onload=alert(1)>", b"not an image"):
+        with pytest.raises(ValueError):
+            save_product_image(bad, upload_dir=tmp_path)
+    with pytest.raises(ValueError):
+        save_product_image(b"\xff\xd8\xff" + b"0" * MAX_PRODUCT_IMAGE_BYTES, upload_dir=tmp_path)
+
+
+def test_legacy_svg_image_urls_resolve_to_bundled_photos():
+    assert resolve_product_image_url("/static/products/battery.svg") == "/static/products/photos/battery.jpg"
+    assert resolve_product_image_url("/static/uploads/products/custom.png") == "/static/uploads/products/custom.png"
+    assert resolve_product_image_url("https://example.com/part.jpg") == "https://example.com/part.jpg"
+    assert resolve_product_image_url("") == "/static/products/generic.svg"
 
 
 # ===========================================================================

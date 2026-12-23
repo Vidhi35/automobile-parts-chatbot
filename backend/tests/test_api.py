@@ -3,6 +3,7 @@ enquiries, dashboard, static assets and rate limiting."""
 from __future__ import annotations
 
 import io
+import re
 from pathlib import Path
 
 import pytest
@@ -271,6 +272,36 @@ def test_admin_products_listing_and_search(client, admin_headers):
     assert all(p["category_id"] == low["items"][0]["category_id"] for p in by_category["items"])
 
 
+def test_admin_product_image_upload(client, admin_headers, monkeypatch, tmp_path):
+    import app.uploads as uploads
+
+    monkeypatch.setattr(uploads, "PRODUCT_IMAGE_DIR", tmp_path)
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+    unauth = client.post(
+        "/api/admin/products/upload-image",
+        files={"file": ("photo.png", png, "image/png")},
+    )
+    assert unauth.status_code in (401, 403)
+
+    bad = client.post(
+        "/api/admin/products/upload-image",
+        files={"file": ("evil.svg", b"<svg onload=alert(1)>", "image/svg+xml")},
+        headers=admin_headers,
+    )
+    assert bad.status_code == 400
+
+    ok = client.post(
+        "/api/admin/products/upload-image",
+        files={"file": ("photo.png", png, "image/png")},
+        headers=admin_headers,
+    )
+    assert ok.status_code == 200, ok.text
+    image_url = ok.json()["image_url"]
+    assert re.fullmatch(r"/static/uploads/products/[0-9a-f]{32}\.png", image_url)
+    assert (tmp_path / image_url.rsplit("/", 1)[-1]).read_bytes() == png
+
+
 def test_admin_create_update_and_validate_product(client, admin_headers, chat):
     payload = {
         "name": "Hero Splendor Plus LED Headlight Bulb",
@@ -298,7 +329,7 @@ def test_admin_create_update_and_validate_product(client, admin_headers, chat):
     assert product["stock"] == 15
     assert product["low_stock"] is False
     assert len(product["compatibility"]) == 2
-    assert product["image_url"] == "/static/products/headlight.svg"
+    assert product["image_url"] == "/static/products/photos/headlight.jpg"
 
     # Initial stock is recorded in the inventory ledger
     movements = client.get("/api/admin/inventory/movements", params={"product_id": pid}, headers=admin_headers).json()

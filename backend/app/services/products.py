@@ -20,6 +20,7 @@ from ..models import (
     VehicleCompatibility,
     utcnow,
 )
+from ..product_images import category_image_url
 from ..schemas import ProductCreate, ProductUpdate
 from ..utils import compact, slugify
 from .inventory import record_movement
@@ -80,7 +81,7 @@ def resolve_category(db: Session, category_id: Optional[int], category_name: Opt
 
 
 def _default_image_url(category: Category) -> str:
-    return f"/static/products/{category.slug}.svg"
+    return category_image_url(category.slug)
 
 
 # ---------------------------------------------------------------------------

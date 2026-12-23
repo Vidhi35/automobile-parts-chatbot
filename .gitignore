@@ -49,6 +49,12 @@ temp/
 # ---- Generated sample dataset (large, regenerate with backend/scripts/generate_dataset.py) ----
 dataset/
 
+# ---- Runtime uploads (keep directory placeholder only) ----
+backend/app/static/uploads/*
+!backend/app/static/uploads/products/
+backend/app/static/uploads/products/*
+!backend/app/static/uploads/products/.gitkeep
+
 # ---- Editors / OS ----
 .vscode/
 .idea/

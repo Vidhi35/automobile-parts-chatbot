@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .database import Base, SessionLocal, engine
 from .models import Category, InventoryMovement, Product, User, VehicleCompatibility
+from .product_images import category_image_url
 from .security import hash_password
 from .seed_data import CATEGORIES, PRODUCTS
 from .utils import slugify
@@ -71,7 +72,7 @@ def seed_demo_data(db: Session) -> Dict[str, int]:
             stock=item["stock"],
             min_stock_alert=item.get("min_stock_alert", 5),
             description=item.get("description", ""),
-            image_url=f"/static/products/{category.slug}.svg",
+            image_url=category_image_url(category.slug),
             is_active=True,
         )
         db.add(product)

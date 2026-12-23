@@ -8,6 +8,7 @@ from typing import List, Optional
 
 from .constants import ALLOWED_TRANSITIONS, ORDER_STATUS_LABELS, ORDER_STATUS_MESSAGES
 from .models import Customer, Enquiry, Order, Product, VehicleCompatibility
+from .product_images import resolve_product_image_url
 from .schemas import (
     CategoryOut,
     CompatOut,
@@ -67,7 +68,7 @@ def product_public(p: Product) -> ProductPublicOut:
         stock=p.stock,
         in_stock=p.stock > 0,
         description=p.description,
-        image_url=p.image_url,
+        image_url=resolve_product_image_url(p.image_url, p.category.slug if p.category else ""),
         compatibility=compat_list(p),
         compatibility_summary=compatibility_summary(p.compatibilities),
         updated_at=p.updated_at,
@@ -89,7 +90,7 @@ def product_admin(p: Product) -> ProductAdminOut:
         low_stock=p.stock <= p.min_stock_alert,
         in_stock=p.stock > 0,
         description=p.description,
-        image_url=p.image_url,
+        image_url=resolve_product_image_url(p.image_url, p.category.slug if p.category else ""),
         is_active=p.is_active,
         compatibility=compat_list(p),
         compatibility_summary=compatibility_summary(p.compatibilities),

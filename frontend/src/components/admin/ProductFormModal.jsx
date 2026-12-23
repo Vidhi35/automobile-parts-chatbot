@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Loader2, Plus, Save, Trash2, X } from "lucide-react";
+import { ImagePlus, Loader2, Plus, Save, Trash2, X } from "lucide-react";
 import { Modal } from "../ui";
 import { api, apiError } from "../../lib/api";
 
@@ -55,6 +55,8 @@ export default function ProductFormModal({ open, onClose, product, categories, o
   const [saving, setSaving] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState("");
   const [categoryMode, setCategoryMode] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -63,11 +65,46 @@ export default function ProductFormModal({ open, onClose, product, categories, o
     setServerError("");
     setNewCategoryName("");
     setCategoryMode(false);
+    setUploading(false);
+    setDragging(false);
   }, [open, product, categories]);
 
   const set = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
     setErrors((prev) => ({ ...prev, [key]: undefined }));
+  };
+
+  const uploadImage = async (file) => {
+    if (!file) return;
+    setErrors((prev) => ({ ...prev, image: undefined }));
+    const allowed = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+    if (!allowed.includes(file.type)) {
+      setErrors((prev) => ({ ...prev, image: "Please choose a JPG, PNG, WebP or GIF image." }));
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setErrors((prev) => ({ ...prev, image: "Image is too large. Maximum size is 5 MB." }));
+      return;
+    }
+    setUploading(true);
+    try {
+      const data = new FormData();
+      data.append("file", file);
+      const response = await api.post("/admin/products/upload-image", data);
+      set("image_url", response.data.image_url);
+    } catch (err) {
+      setErrors((prev) => ({ ...prev, image: apiError(err, "Could not upload the image.") }));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDrop = (event) => {
+    event.preventDefault();
+    setDragging(false);
+    if (saving || uploading) return;
+    const file = event.dataTransfer?.files?.[0];
+    if (file) uploadImage(file);
   };
 
   const setCompat = (index, key, value) => {
@@ -162,7 +199,7 @@ export default function ProductFormModal({ open, onClose, product, categories, o
   return (
     <Modal
       open={open}
-      onClose={saving ? undefined : onClose}
+      onClose={saving || uploading ? undefined : onClose}
       title={isEdit ? "Edit product" : "Add new product"}
       subtitle={
         isEdit
@@ -250,16 +287,74 @@ export default function ProductFormModal({ open, onClose, product, categories, o
               )}
               {errors.category && <p className="mt-1 text-xs text-rose-600">{errors.category}</p>}
             </div>
-            <div>
-              <label className="label" htmlFor="pf-image">Image URL (optional)</label>
-              <input
-                id="pf-image"
-                value={form.image_url}
-                onChange={(event) => set("image_url", event.target.value)}
-                placeholder="Leave blank to use category image"
-                className="input"
-                maxLength={500}
-              />
+            <div className="sm:col-span-2">
+              <label className="label" htmlFor="pf-image">Product image</label>
+              <div className="flex flex-col gap-3 sm:flex-row">
+                <div className="flex h-32 w-full shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 sm:w-40">
+                  <img
+                    src={form.image_url || "/static/products/generic.svg"}
+                    alt="Product image preview"
+                    className="h-full w-full object-cover"
+                    onError={(event) => {
+                      event.currentTarget.src = "/static/products/generic.svg";
+                    }}
+                  />
+                </div>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      if (!saving && !uploading) setDragging(true);
+                    }}
+                    onDragLeave={() => setDragging(false)}
+                    onDrop={handleDrop}
+                    className={`flex min-h-[76px] items-center justify-between gap-3 rounded-xl border border-dashed px-3.5 py-3 transition ${
+                      dragging ? "border-amber-400 bg-amber-50" : "border-slate-300 bg-slate-50"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {uploading ? (
+                        <Loader2 size={18} className="shrink-0 animate-spin text-amber-600" />
+                      ) : (
+                        <ImagePlus size={18} className="shrink-0 text-slate-400" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-700">
+                          {uploading ? "Uploading image…" : "Drag & drop an image here, or"}
+                        </p>
+                        <p className="text-xs text-slate-500">JPG, PNG, WebP or GIF · max 5 MB</p>
+                      </div>
+                    </div>
+                    <label
+                      className={`btn btn-outline btn-sm shrink-0 cursor-pointer ${
+                        saving || uploading ? "pointer-events-none opacity-50" : ""
+                      }`}
+                    >
+                      Browse
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        className="sr-only"
+                        disabled={saving || uploading}
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          event.target.value = "";
+                          if (file) uploadImage(file);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <input
+                    id="pf-image"
+                    value={form.image_url}
+                    onChange={(event) => set("image_url", event.target.value)}
+                    placeholder="Uploaded image URL, or paste an image URL (leave blank for category image)"
+                    className={`input ${errors.image ? "border-rose-400" : ""}`}
+                    maxLength={500}
+                  />
+                  {errors.image && <p className="mt-1 text-xs text-rose-600">{errors.image}</p>}
+                </div>
+              </div>
             </div>
             <div className="sm:col-span-2">
               <label className="label" htmlFor="pf-desc">Description</label>
@@ -432,8 +527,8 @@ export default function ProductFormModal({ open, onClose, product, categories, o
           <button type="button" onClick={onClose} disabled={saving} className="btn btn-outline">
             <X size={15} /> Cancel
           </button>
-          <button type="submit" disabled={saving} className="btn-dark">
-            {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+          <button type="submit" disabled={saving || uploading} className="btn-dark">
+            {saving || uploading ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
             {isEdit ? "Save changes" : "Create product"}
           </button>
         </div>
