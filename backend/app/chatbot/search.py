@@ -1,4 +1,13 @@
-"""Fuzzy product search over the live catalogue.
+"""Product search over the live catalogue.
+
+Two-stage design:
+  1. Candidate retrieval (bounded, database-side):
+       * PostgreSQL uses pg_trgm indexes for typo-tolerant product/part-number
+         matching plus indexed category / vehicle-compatibility filters.
+       * SQLite (local development and tests) falls back to loading the active
+         catalogue, which keeps the tiny local dataset simple and exact.
+  2. Re-ranking in Python (RapidFuzz) over only the retrieved candidates, so the
+     existing scoring, top-results limit and response semantics are preserved.
 
 The search is intentionally strict about compatibility:
   * `matches`    -> products verified for the requested vehicle/category/part
@@ -8,15 +17,27 @@ The search is intentionally strict about compatibility:
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import List, Optional, Sequence, Tuple
 
 from rapidfuzz import fuzz
-from sqlalchemy import select
+from sqlalchemy import and_, case, column, desc, func, literal, or_, select, table
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
-from ..models import Product
+from ..models import Category, Product, VehicleCompatibility
 from ..utils import compact
+
+logger = logging.getLogger("app.chatbot.search")
+
+# Lightweight table definition to check pg_extension without raw SQL.
+_PG_EXTENSION = table("pg_extension", column("extname"), schema="pg_catalog")
+
+# Maximum rows fetched from PostgreSQL per candidate query. Normal catalogue
+# searches have a top-N limit of 5, so this leaves ample room for re-ranking
+# while keeping memory/query cost independent of total catalogue size.
+_CANDIDATE_LIMIT = 120
 
 
 @dataclass
@@ -47,6 +68,238 @@ def _compat_state(product: Product, company: Optional[str], model: Optional[str]
         if comp_match and model_match:
             return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# PostgreSQL candidate retrieval (pg_trgm + indexed filters)
+# ---------------------------------------------------------------------------
+def _compact_part_number_expr():
+    """Punctuation-insensitive lower-case part number expression (matches the index)."""
+    return func.lower(func.regexp_replace(func.lower(Product.part_number), "[^a-z0-9]", "", "g"))
+
+
+def _category_name_expr():
+    return select(Category.name).where(Category.id == Product.category_id).scalar_subquery()
+
+
+def _product_haystack_expr():
+    return func.lower(
+        Product.name
+        + " "
+        + func.coalesce(Product.brand, "")
+        + " "
+        + func.coalesce(_category_name_expr(), "")
+    )
+
+
+def _text_conditions(query: str):
+    """Index-friendly pg_trgm / substring conditions for the free-text query.
+
+    All values are bound parameters - no text from the customer or LLM is ever
+    interpolated into SQL.
+    """
+    q = (query or "").strip().lower()
+    conditions = []
+    fields = [
+        func.lower(Product.name),
+        func.lower(Product.brand),
+        func.lower(_category_name_expr()),
+    ]
+    for field in fields:
+        # `%` = trigram similarity, `%>` = word_similarity(query, field);
+        # both are supported by gin_trgm_ops indexes.
+        conditions.append(field.op("%")(q))
+        conditions.append(field.op("%>")(q))
+    tokens = [t for t in q.split() if len(t) >= 3][:8]
+    for token in tokens:
+        pattern = f"%{token}%"
+        for field in fields:
+            conditions.append(field.like(pattern))
+    return conditions
+
+
+def _part_number_conditions(pn_compact: str):
+    expr = _compact_part_number_expr()
+    return or_(
+        expr == pn_compact,
+        expr.like(f"{pn_compact}%"),
+        expr.like(f"%{pn_compact}%"),
+        func.strpos(literal(pn_compact), expr) > 0,
+        expr.op("%")(pn_compact),
+        expr.op("%>")(pn_compact),
+    )
+
+
+def _base_candidate_select():
+    return (
+        select(Product)
+        .where(Product.is_active.is_(True))
+        .options(selectinload(Product.compatibilities))
+    )
+
+
+def _vehicle_condition(company: Optional[str], model: Optional[str]):
+    conditions = []
+    if company:
+        conditions.append(func.lower(VehicleCompatibility.vehicle_company) == company)
+    if model:
+        conditions.append(func.lower(VehicleCompatibility.vehicle_model) == model)
+    return Product.compatibilities.any(and_(*conditions))
+
+
+def _ordered_candidates(stmt, *, text: str, part_number: Optional[str]):
+    in_stock_first = case((Product.stock > 0, 0), else_=1)
+    if part_number:
+        order = [desc(func.similarity(_compact_part_number_expr(), part_number)), in_stock_first, Product.name.asc()]
+    elif text:
+        relevance = func.word_similarity(literal(text), _product_haystack_expr())
+        order = [desc(relevance), desc(func.similarity(func.lower(Product.name), text)), in_stock_first, Product.name.asc()]
+    else:
+        order = [in_stock_first, Product.name.asc()]
+    return stmt.order_by(*order).limit(_CANDIDATE_LIMIT)
+
+
+def _postgres_candidates(
+    db: Session,
+    *,
+    company: Optional[str],
+    model: Optional[str],
+    category: Optional[str],
+    text: str,
+    part_number: Optional[str],
+) -> List[Product]:
+    pn_compact = compact(part_number) if part_number else None
+    vehicle_specified = bool(company or model)
+
+    # ---- exact (punctuation-insensitive) part number --------------------
+    if pn_compact:
+        exact_stmt = (
+            _base_candidate_select()
+            .where(_compact_part_number_expr() == pn_compact)
+            .limit(_CANDIDATE_LIMIT)
+        )
+        exact = list(db.scalars(exact_stmt).unique().all())
+        if exact:
+            # When a full part number exists, only that product is considered
+            # (the Python scorer will label it primary or unverified suggestion).
+            return exact
+
+    candidates: List[Product] = []
+    seen_ids: set[int] = set()
+
+    def _collect(stmt) -> None:
+        for product in db.scalars(stmt).unique().all():
+            if product.id not in seen_ids:
+                seen_ids.add(product.id)
+                candidates.append(product)
+
+    if pn_compact:
+        # Fuzzy / prefix part-number candidates. Category & vehicle are applied
+        # later by the scorer (look-alike suggestions may be outside them).
+        stmt = _base_candidate_select().where(_part_number_conditions(pn_compact))
+        _collect(_ordered_candidates(stmt, text="", part_number=pn_compact))
+        return candidates
+
+    if category:
+        category_condition = Product.category.has(func.lower(Category.name) == category)
+    else:
+        category_condition = None
+
+    # A category filter already bounds the candidate set; keep the existing
+    # behaviour where every product in that category is a primary match (text
+    # is used for ordering/scoring, not for excluding category results).
+    apply_text_filter = bool(text) and not category
+
+    # ---- verified-vehicle candidates (primaries) ------------------------
+    stmt = _base_candidate_select()
+    if category_condition is not None:
+        stmt = stmt.where(category_condition)
+    if vehicle_specified:
+        stmt = stmt.where(_vehicle_condition(company, model))
+    if apply_text_filter:
+        stmt = stmt.where(or_(*_text_conditions(text)))
+    _collect(_ordered_candidates(stmt, text=text, part_number=None))
+
+    # ---- relaxed candidates (unverified suggestions) --------------------
+    # Only needed when a vehicle was specified and we may have to show similar
+    # products outside that vehicle's verified fitments.
+    if vehicle_specified and (category or text):
+        relaxed = _base_candidate_select()
+        if category_condition is not None:
+            relaxed = relaxed.where(category_condition)
+        if apply_text_filter:
+            relaxed = relaxed.where(or_(*_text_conditions(text)))
+        _collect(_ordered_candidates(relaxed, text=text, part_number=None))
+
+    return candidates
+
+
+def _pg_trgm_available(db: Session) -> bool:
+    cached = db.info.get("pg_trgm_available")
+    if cached is not None:
+        return bool(cached)
+    try:
+        available = (
+            db.scalar(
+                select(_PG_EXTENSION.c.extname).where(_PG_EXTENSION.c.extname == literal("pg_trgm"))
+            )
+            is not None
+        )
+    except Exception:  # pragma: no cover - defensive
+        available = False
+    db.info["pg_trgm_available"] = available
+    return available
+
+
+def search_catalog_db(
+    db: Session,
+    *,
+    vehicle_company: Optional[str] = None,
+    vehicle_model: Optional[str] = None,
+    category: Optional[str] = None,
+    product_text: str = "",
+    part_number: Optional[str] = None,
+    limit: int = 5,
+) -> Tuple[List[SearchHit], List[SearchHit]]:
+    """Search the live catalogue using the best path for the active database."""
+    company = vehicle_company.strip().lower() if vehicle_company else None
+    model = vehicle_model.strip().lower() if vehicle_model else None
+    cat = category.strip().lower() if category else None
+    text = (product_text or "").strip().lower()
+
+    bind = db.get_bind()
+    dialect = bind.dialect.name if bind is not None else ""
+
+    candidates: Optional[List[Product]] = None
+    if dialect == "postgresql" and _pg_trgm_available(db):
+        try:
+            candidates = _postgres_candidates(
+                db,
+                company=company,
+                model=model,
+                category=cat,
+                text=text,
+                part_number=part_number,
+            )
+        except SQLAlchemyError:
+            logger.warning("PostgreSQL candidate retrieval failed; falling back to full scan", exc_info=True)
+            db.rollback()
+            candidates = None
+
+    if candidates is None:
+        # SQLite / PostgreSQL without pg_trgm: bounded local catalog scan with
+        # the original Python scoring for exact behavioural compatibility.
+        candidates = load_active_products(db)
+
+    return search_catalog(
+        candidates,
+        vehicle_company=vehicle_company,
+        vehicle_model=vehicle_model,
+        category=category,
+        product_text=product_text,
+        part_number=part_number,
+        limit=limit,
+    )
 
 
 def search_catalog(

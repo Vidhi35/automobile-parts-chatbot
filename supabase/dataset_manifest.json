@@ -1,0 +1,90 @@
+{
+  "generated_at": "2026-12-23T06:00:00+00:00",
+  "seed": 20261223,
+  "tables": {
+    "users": {
+      "rows": 1,
+      "columns": 7
+    },
+    "categories": {
+      "rows": 23,
+      "columns": 6
+    },
+    "products": {
+      "rows": 115,
+      "columns": 14
+    },
+    "vehicle_compatibility": {
+      "rows": 341,
+      "columns": 7
+    },
+    "inventory": {
+      "rows": 190,
+      "columns": 8
+    },
+    "customers": {
+      "rows": 30,
+      "columns": 6
+    },
+    "conversations": {
+      "rows": 20,
+      "columns": 6
+    },
+    "chat_messages": {
+      "rows": 60,
+      "columns": 7
+    },
+    "orders": {
+      "rows": 50,
+      "columns": 11
+    },
+    "order_items": {
+      "rows": 80,
+      "columns": 8
+    },
+    "order_status_history": {
+      "rows": 236,
+      "columns": 6
+    },
+    "enquiries": {
+      "rows": 20,
+      "columns": 9
+    },
+    "suppliers": {
+      "rows": 40,
+      "columns": 15
+    },
+    "purchase_orders": {
+      "rows": 100,
+      "columns": 15
+    },
+    "purchase_order_items": {
+      "rows": 250,
+      "columns": 15
+    },
+    "invoices": {
+      "rows": 45,
+      "columns": 15
+    },
+    "payments": {
+      "rows": 70,
+      "columns": 15
+    },
+    "product_reviews": {
+      "rows": 100,
+      "columns": 15
+    },
+    "notifications": {
+      "rows": 100,
+      "columns": 15
+    },
+    "audit_logs": {
+      "rows": 129,
+      "columns": 15
+    }
+  },
+  "totals": {
+    "tables": 20,
+    "rows": 2000
+  }
+}

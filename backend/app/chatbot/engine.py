@@ -39,7 +39,7 @@ from .nlu import (
     normalize,
     parse_quantity,
 )
-from .search import SearchHit, load_active_products, search_catalog
+from .search import SearchHit, search_catalog_db
 
 logger = logging.getLogger("app.chatbot.engine")
 
@@ -403,11 +403,9 @@ def _handle_search(
             llm_used=llm_used,
         )
 
-    products = load_active_products(db)
-
     def _run_search() -> tuple:
-        return search_catalog(
-            products,
+        return search_catalog_db(
+            db,
             vehicle_company=entities.vehicle_company,
             vehicle_model=entities.vehicle_model,
             category=entities.category,
@@ -599,8 +597,8 @@ def _handle_selection(
             return None
         # Free text only (no vehicle/category/part number): start a new search only
         # when it actually matches something, otherwise keep the current options.
-        text_hits, text_suggestions = search_catalog(
-            load_active_products(db), product_text=nlu.entities.product_text, limit=1
+        text_hits, text_suggestions = search_catalog_db(
+            db, product_text=nlu.entities.product_text, limit=1
         )
         if text_hits or text_suggestions:
             return None
