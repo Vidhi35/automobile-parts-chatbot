@@ -79,6 +79,7 @@ def client(db, session_factory, monkeypatch):
         "RATE_LIMIT_PUBLIC_PER_MINUTE",
     ):
         monkeypatch.setattr(settings, attr, 100000, raising=False)
+    monkeypatch.setattr(settings, "SERVE_FRONTEND", False, raising=False)
     monkeypatch.setattr(settings, "LLM_PROVIDER", "none", raising=False)
     monkeypatch.setattr(settings, "GROQ_API_KEY", "", raising=False)
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "", raising=False)

@@ -7,7 +7,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # backend/ directory (this file lives in backend/app/config.py)
 BASE_DIR = Path(__file__).resolve().parent.parent
+REPO_ROOT = BASE_DIR.parent
 STATIC_DIR = BASE_DIR / "app" / "static"
+FRONTEND_DIST_DIR = REPO_ROOT / "frontend" / "dist"
 
 
 class Settings(BaseSettings):
@@ -47,6 +49,11 @@ class Settings(BaseSettings):
     RATE_LIMIT_TRACK_PER_MINUTE: int = 20
     RATE_LIMIT_LOGIN_PER_MINUTE: int = 10
     RATE_LIMIT_PUBLIC_PER_MINUTE: int = 240
+
+    # ---- Frontend hosting (production) ----
+    # When True and frontend/dist/index.html exists, FastAPI serves the built React
+    # SPA (and client-side routes) from the same origin as the API.
+    SERVE_FRONTEND: bool = True
 
     # ---- CORS ----
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"

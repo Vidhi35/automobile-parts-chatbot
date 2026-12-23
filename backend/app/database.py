@@ -12,6 +12,10 @@ class Base(DeclarativeBase):
 
 
 def _make_engine(url: str):
+    # Render/Heroku-style URLs sometimes use the legacy "postgres://" scheme,
+    # which SQLAlchemy 2.x no longer accepts.
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
     if url.startswith("sqlite"):
         eng = create_engine(
             url,

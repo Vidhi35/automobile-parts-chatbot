@@ -436,7 +436,39 @@ Run a subset, e.g.:
 
 ---
 
-## 13. Notes, limits & deployment checklist
+## 13. Deploy to Render (Docker + PostgreSQL)
+
+The repo ships a `Dockerfile` (builds the React app, installs FastAPI, serves UI + API from one origin) and a `render.yaml` Blueprint (one web service + one PostgreSQL database).
+
+### Option A — Blueprint (recommended)
+1. Render Dashboard → **New +** → **Blueprint** → connect the GitHub repo `Vidhi35/automobile-parts-chatbot`.
+2. Render reads `render.yaml` and creates:
+   - Web service `automobile-parts-chatbot` (Docker, free plan, Singapore region)
+   - PostgreSQL database `automobile-parts-chatbot-db` (free plan)
+3. When prompted for `ADMIN_PASSWORD`, enter a strong password — this is the admin login password for `admin@autopartshub.local`.
+4. Click **Apply / Deploy**. The first build takes ~3–5 minutes; health check is `/api/health`.
+5. Open the service URL:
+   - Storefront: `/`
+   - Admin panel: `/admin/login`
+   - API docs: `/docs`
+
+### Option B — Manual web service
+- **New +** → **Web Service** → connect the repo → Runtime **Docker**, Dockerfile path `./Dockerfile`, health check `/api/health`.
+- Create PostgreSQL (Render Postgres or Neon) and set `DATABASE_URL` to its connection string.
+- Add env vars: `JWT_SECRET_KEY` (long random), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `AUTO_SEED=true`, `SEED_DEMO_DATA=true`, `SERVE_FRONTEND=true`.
+
+### Optional LLM keys on Render
+Add `GROQ_API_KEY` and/or `GEMINI_API_KEY` in the service's **Environment** tab. They are optional — without them the chatbot uses the rule-based engine.
+
+### Render notes
+- Free web services spin down after ~15 minutes of inactivity; the first request afterwards can take 30–60 seconds.
+- Render's free PostgreSQL plan (if available on your account) may expire after 30 days; for long-term data choose a paid plan or an external free Postgres such as Neon and set `DATABASE_URL` manually.
+- `backend/.env` is excluded from the Docker build by `.dockerignore` — secrets only come from Render environment variables.
+- Local production test (if Docker is installed): `docker build -t autoparts .` then `docker run -p 8000:8000 -e JWT_SECRET_KEY=change-me -e ADMIN_PASSWORD=Admin@123 autoparts`.
+
+---
+
+## 14. Notes, limits & deployment checklist
 
 - **No WhatsApp integration** — per the specification the project has two interfaces only: the public website (with the in-app chat widget) and the admin panel.
 - **Single admin role** — `users.role` exists (`admin`) for future extension; there is no admin user-management UI.

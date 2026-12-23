@@ -7,13 +7,13 @@ import logging
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .config import STATIC_DIR, settings
+from .config import FRONTEND_DIST_DIR, STATIC_DIR, settings
 from .database import Base, SessionLocal, engine
 from .exceptions import ServiceError
 from .routers import (
@@ -107,10 +107,41 @@ for _router in (
 
 
 @app.get("/", include_in_schema=False)
-def root() -> dict:
+def root():
+    index = FRONTEND_DIST_DIR / "index.html"
+    if settings.SERVE_FRONTEND and index.is_file():
+        return FileResponse(index)
     return {
         "app": settings.APP_NAME,
         "version": __version__,
         "docs": "/docs",
         "health": "/api/health",
     }
+
+
+# ---- Built React frontend (production / Docker) ----
+# Only active when frontend/dist has been built (e.g. by the Dockerfile or `npm run build`).
+_FRONTEND_INDEX = FRONTEND_DIST_DIR / "index.html"
+if _FRONTEND_INDEX.is_file():
+    _ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
+    if _ASSETS_DIR.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(_ASSETS_DIR)), name="frontend-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        """Serve static files from the built frontend, falling back to index.html for SPA routes."""
+        if not settings.SERVE_FRONTEND:
+            raise HTTPException(status_code=404)
+        if full_path.startswith(("api/", "static/")) or full_path in (
+            "api",
+            "static",
+            "docs",
+            "redoc",
+            "openapi.json",
+        ):
+            raise HTTPException(status_code=404)
+        dist_root = FRONTEND_DIST_DIR.resolve()
+        candidate = (FRONTEND_DIST_DIR / full_path).resolve()
+        if candidate.is_file() and (candidate == dist_root or dist_root in candidate.parents):
+            return FileResponse(candidate)
+        return FileResponse(_FRONTEND_INDEX)
