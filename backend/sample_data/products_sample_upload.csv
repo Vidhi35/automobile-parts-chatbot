@@ -1,0 +1,5 @@
+name,part_number,brand,category,purchase_price,selling_price,stock,min_stock_alert,description,image_url,is_active,vehicle_company,vehicle_model,year_from,year_to,compatibility_notes
+Hero Splendor Plus Brake Shoe (Rear),AP-BSH-9001,Hero,Brake Shoe,115,175,40,5,Rear drum brake shoe set for Splendor Plus,,true,Hero,Splendor Plus,2010,2026,Verified fitment
+Hero Splendor Plus Brake Shoe (Rear),AP-BSH-9001,Hero,Brake Shoe,115,175,40,5,Rear drum brake shoe set for Splendor Plus,,true,Hero,HF Deluxe,2010,2026,Verified fitment
+Motul 3000 4T 20W-40 Engine Oil (1L),AP-OIL-9002,Motul,Engine Oil,390,480,25,5,Mineral engine oil 1 litre pack,,true,Hero,Splendor Plus,2010,2026,Verified fitment
+Honda Activa 6G Clutch Shoe Assembly (CVT),AP-CLP-9003,Honda,Clutch Plate,520,720,12,4,CVT clutch shoe assembly for Activa 6G,,true,Honda,Activa 6G,2020,2026,Verified fitment
