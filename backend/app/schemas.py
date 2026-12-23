@@ -297,6 +297,7 @@ class ChatHistoryMessage(BaseModel):
     products: List[ProductPublicOut] = Field(default_factory=list)
     order: Optional["OrderPublicOut"] = None
     quick_replies: List[str] = Field(default_factory=list)
+    image_url: str = ""
     created_at: datetime
 
 

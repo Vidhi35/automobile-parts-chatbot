@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Bot,
+  Camera,
   MessageCircle,
   Package,
   RotateCcw,
@@ -98,11 +99,12 @@ function OrderMiniCard({ order }) {
 }
 
 export default function ChatWidget() {
-  const { open, setOpen, closeChat, messages, sending, config, ready, unread, send, selectProduct, resetChat } =
+  const { open, setOpen, closeChat, messages, sending, config, ready, unread, send, sendPhoto, selectProduct, resetChat } =
     useChat();
   const [input, setInput] = useState("");
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
+  const photoInputRef = useRef(null);
 
   useEffect(() => {
     if (open && scrollRef.current) {
@@ -123,6 +125,15 @@ export default function ChatWidget() {
     if (!text || sending) return;
     setInput("");
     send({ message: text });
+  };
+
+  const pickPhoto = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || sending || !ready) return;
+    const caption = input.trim();
+    if (caption) setInput("");
+    sendPhoto({ file, message: caption });
   };
 
   const lastIndex = messages.length - 1;
@@ -225,7 +236,14 @@ export default function ChatWidget() {
                           <AlertCircle size={13} /> Connection problem
                         </span>
                       )}
-                      <span>{message.text}</span>
+                      {message.image_url && (
+                        <img
+                          src={message.image_url}
+                          alt="Uploaded spare part"
+                          className="mb-1.5 max-h-56 w-full max-w-[240px] rounded-xl object-cover"
+                        />
+                      )}
+                      {(!message.image_url || message.text !== "Photo") && <span>{message.text}</span>}
 
                       {isBot && message.products?.length > 0 && (
                         <div className="mt-2.5 space-y-2">
@@ -281,6 +299,23 @@ export default function ChatWidget() {
           <form onSubmit={submit} className="border-t border-slate-200 bg-white p-2.5">
             <div className="flex items-center gap-2">
               <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={pickPhoto}
+              />
+              <button
+                type="button"
+                onClick={() => photoInputRef.current?.click()}
+                disabled={sending || !ready}
+                title="Send a photo (camera or gallery)"
+                aria-label="Send a photo of the spare part"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-300 bg-white text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-700 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Camera size={18} />
+              </button>
+              <input
                 ref={inputRef}
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
@@ -300,7 +335,7 @@ export default function ChatWidget() {
               </button>
             </div>
             <p className="mt-1.5 px-2 text-center text-[10px] text-slate-400">
-              Prices & stock come live from the database · Type in English or Hinglish
+              Prices & stock come live from the database · Type or send a part photo in English or Hinglish
             </p>
           </form>
         </section>

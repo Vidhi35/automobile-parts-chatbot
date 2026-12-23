@@ -23,7 +23,7 @@ from ..exceptions import InsufficientStockError, ServiceError
 from ..models import Order, Product
 from ..services.orders import create_order, track_order
 from ..utils import format_inr
-from .llm import llm_extract, llm_status
+from .llm import llm_extract, llm_extract_image, llm_status
 from .nlu import (
     Catalog,
     Entities,
@@ -298,6 +298,82 @@ def handle_message(
         return _start_track(db, state, nlu)
 
     return _handle_search(db, state, nlu, catalog, text, conversation_id)
+
+
+def handle_photo_message(
+    db: Session,
+    state: Optional[Dict[str, Any]],
+    *,
+    image_bytes: bytes,
+    image_mime: str,
+    caption: str = "",
+    conversation_id: Optional[int] = None,
+) -> EngineResult:
+    """Handle a customer photo: identify the part with vision, then search the live DB."""
+    state = _coerce_state(copy.deepcopy(state))
+    text = (caption or "").strip()
+    catalog = build_catalog(db)
+    vision_data = llm_extract_image(image_bytes, image_mime, catalog, text)
+
+    if vision_data is None:
+        if text:
+            caption_nlu = analyze(text, catalog)
+            if caption_nlu.entities.has_product_signal():
+                return handle_message(db, state, message=text, conversation_id=conversation_id)
+        return _result(
+            state,
+            "Photo mil gayi, lekin main isse part pehchan nahi paya. "
+            "Kripya product ka naam, part number ya vehicle model type karein "
+            "(e.g. 'Splendor brake shoe' or 'Activa 6G engine oil').",
+            "photo",
+            quick=SUGGESTIONS,
+        )
+
+    entities = Entities()
+    _merge_llm(entities, vision_data, override_text=True)
+    caption_nlu = analyze(text, catalog) if text else None
+    if caption_nlu is not None:
+        cap = caption_nlu.entities
+        if not entities.vehicle_company and not entities.vehicle_model:
+            entities.vehicle_company = cap.vehicle_company
+            entities.vehicle_model = cap.vehicle_model
+        if not entities.category:
+            entities.category = cap.category
+        if not entities.part_number:
+            entities.part_number = cap.part_number
+        if entities.quantity is None:
+            entities.quantity = cap.quantity
+        if not entities.has_product_signal() and cap.has_product_signal():
+            entities.product_text = cap.product_text
+
+    if not entities.has_product_signal():
+        if text and caption_nlu is not None and caption_nlu.entities.has_product_signal():
+            return handle_message(db, state, message=text, conversation_id=conversation_id)
+        return _result(
+            state,
+            "Photo mil gayi, lekin usme koi spare part clearly nahi dikha. "
+            "Kripya product ka naam, part number ya vehicle model type karein.",
+            "photo",
+            quick=SUGGESTIONS,
+        )
+
+    nlu = NLUResult(
+        raw_text=text,
+        normalized=normalize(text),
+        intent="search",
+        entities=entities,
+        cleaned_text=text,
+    )
+    label = entities.category or entities.product_text or entities.part_number or "spare part"
+    vehicle = entities.vehicle_label
+    prefix = f"Photo se pehchana: {label}" + (f" ({vehicle})" if vehicle else "") + ".\n\n"
+    search_text = text or f"photo {label} {vehicle or ''}".strip()
+    result = _handle_search(db, state, nlu, catalog, search_text, conversation_id)
+    result.reply = prefix + result.reply
+    result.llm_used = True
+    if result.enquiry:
+        result.enquiry["query"] = (text or f"Photo: {label}")[:1000]
+    return result
 
 
 # ---------------------------------------------------------------------------

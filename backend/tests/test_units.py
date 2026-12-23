@@ -1,6 +1,8 @@
 """Unit tests for security helpers, NLU utilities, search, LLM validation and demo data."""
 from __future__ import annotations
 
+import base64
+import json
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -8,7 +10,14 @@ import jwt
 import pytest
 
 from app.chatbot import llm
-from app.chatbot.llm import _parse_json, llm_extract, llm_status, resolve_provider, validate_llm_result
+from app.chatbot.llm import (
+    _parse_json,
+    llm_extract,
+    llm_extract_image,
+    llm_status,
+    resolve_provider,
+    validate_llm_result,
+)
 from app.chatbot.nlu import (
     analyze,
     build_catalog,
@@ -567,6 +576,68 @@ def test_llm_extract_with_mocked_groq_and_gemini(db, monkeypatch):
     assert gemini_result["mobile"] == "9876543210"
     assert "gemini-2.5-flash" in calls["gemini_url"]
     assert calls["gemini_headers"]["x-goog-api-key"] == "test-gemini-key"
+
+
+def test_llm_extract_image_with_mocked_gemini(db, monkeypatch):
+    catalog = build_catalog(db)
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "auto", raising=False)
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "", raising=False)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-gemini-key", raising=False)
+    png = b"\x89PNG\r\n\x1a\n" + b"photo-bytes"
+    calls = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "intent": "search",
+                                            "vehicle_company": "Hero",
+                                            "vehicle_model": "Splendor Plus",
+                                            "category": "Brake Shoe",
+                                            "product_name": None,
+                                            "part_number": None,
+                                            "quantity": None,
+                                            "order_number": None,
+                                            "mobile": None,
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls["url"] = url
+        calls["headers"] = headers
+        calls["json"] = json
+        return FakeResponse()
+
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    result = llm_extract_image(png, "image/png", catalog, "ye kya part hai?")
+    assert result["category"] == "Brake Shoe"
+    assert (result["vehicle_company"], result["vehicle_model"]) == ("Hero", "Splendor Plus")
+    parts = calls["json"]["contents"][0]["parts"]
+    assert parts[0]["inlineData"]["mimeType"] == "image/png"
+    assert parts[0]["inlineData"]["data"] == base64.b64encode(png).decode("ascii")
+    assert "ye kya part hai?" in parts[1]["text"]
+    assert "Brake Shoe" in parts[1]["text"]
+    assert calls["headers"]["x-goog-api-key"] == "test-gemini-key"
+
+    # Vision is Gemini-only; Groq/none simply return None without a network call.
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "groq", raising=False)
+    monkeypatch.setattr(llm.httpx, "post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not be called")))
+    assert llm_extract_image(png, "image/png", catalog) is None
 
 
 def test_llm_extract_returns_none_on_errors_and_disabled(db, monkeypatch):

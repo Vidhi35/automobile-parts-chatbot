@@ -20,6 +20,7 @@ function welcomeMessage(config) {
     products: [],
     order: null,
     quick_replies: config?.suggestions || [],
+    image_url: "",
   };
 }
 
@@ -77,6 +78,7 @@ export function ChatProvider({ children }) {
             products: m.products || [],
             order: m.order || null,
             quick_replies: m.quick_replies || [],
+            image_url: m.image_url || "",
           }))
         );
       } else {
@@ -122,6 +124,7 @@ export function ChatProvider({ children }) {
         products: [],
         order: null,
         quick_replies: [],
+        image_url: "",
       },
     ]);
 
@@ -141,6 +144,7 @@ export function ChatProvider({ children }) {
           products: data.products || [],
           order: data.order || null,
           quick_replies: data.quick_replies || [],
+          image_url: "",
         },
       ]);
       if (!openRef.current) setUnread((n) => n + 1);
@@ -154,6 +158,73 @@ export function ChatProvider({ children }) {
           products: [],
           order: null,
           quick_replies: [],
+          isError: true,
+        },
+      ]);
+    } finally {
+      busyRef.current = false;
+      setSending(false);
+    }
+  }, []);
+
+  const sendPhoto = useCallback(async ({ file, message = "" }) => {
+    if (!file) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setSending(true);
+
+    let sid = sessionRef.current;
+    if (!sid) {
+      sid = newSessionId();
+      sessionRef.current = sid;
+      localStorage.setItem(SID_KEY, sid);
+    }
+
+    const caption = (message || "").trim();
+    const previewUrl = URL.createObjectURL(file);
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        sender: "customer",
+        text: caption || "Photo",
+        products: [],
+        order: null,
+        quick_replies: [],
+        image_url: previewUrl,
+      },
+    ]);
+
+    try {
+      const data = new FormData();
+      data.append("file", file);
+      data.append("session_id", sid);
+      data.append("message", caption);
+      const response = await api.post("/chat/photo", data, { timeout: 60000 });
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          sender: "bot",
+          text: response.data.reply,
+          products: response.data.products || [],
+          order: response.data.order || null,
+          quick_replies: response.data.quick_replies || [],
+          image_url: "",
+        },
+      ]);
+      if (!openRef.current) setUnread((n) => n + 1);
+    } catch (error) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `e-${Date.now()}`,
+          sender: "bot",
+          text: apiError(error, "Photo bhejne me problem hui. Please try again."),
+          products: [],
+          order: null,
+          quick_replies: [],
+          image_url: "",
           isError: true,
         },
       ]);
@@ -233,11 +304,12 @@ export function ChatProvider({ children }) {
       ready,
       unread,
       send,
+      sendPhoto,
       resetChat,
     }),
     [
       open, openChat, closeChat, openWithProduct, openWithMessage, selectProduct, messages, sending, config, ready,
-      unread, send, resetChat,
+      unread, send, sendPhoto, resetChat,
     ]
   );
 

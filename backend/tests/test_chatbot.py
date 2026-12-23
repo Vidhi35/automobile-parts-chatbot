@@ -751,6 +751,77 @@ def test_empty_message_is_rejected(client):
 
 
 # ===========================================================================
+# Camera / photo upload in chat
+# ===========================================================================
+def test_chat_photo_identifies_part_and_stores_image(client, monkeypatch, tmp_path):
+    import app.uploads as uploads
+
+    monkeypatch.setattr(uploads, "CHAT_IMAGE_DIR", tmp_path)
+    captured = {}
+
+    def fake_vision(image_bytes, mime_type, catalog, caption=""):
+        captured.update(image_bytes=image_bytes, mime_type=mime_type, caption=caption)
+        return {
+            "intent": "search",
+            "vehicle_company": "Hero",
+            "vehicle_model": "Splendor Plus",
+            "category": "Brake Shoe",
+            "product_name": None,
+            "part_number": None,
+            "quantity": None,
+            "order_number": None,
+            "mobile": None,
+        }
+
+    monkeypatch.setattr(engine_module, "llm_extract_image", fake_vision)
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    response = client.post(
+        "/api/chat/photo",
+        data={"session_id": "photo-session", "message": ""},
+        files={"file": ("part.png", png, "image/png")},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["intent"] == "search"
+    assert data["llm_used"] is True
+    assert data["products"] and data["products"][0]["part_number"] == "AP-BSH-1023"
+    assert "Photo se pehchana" in data["reply"]
+    assert captured["image_bytes"] == png
+    assert captured["mime_type"] == "image/png"
+
+    history = client.get("/api/chat/history/photo-session").json()["messages"]
+    customer = next(m for m in history if m["sender"] == "customer")
+    assert customer["image_url"].startswith("/static/uploads/chat/")
+    saved = tmp_path / customer["image_url"].rsplit("/", 1)[-1]
+    assert saved.read_bytes() == png
+
+    bad = client.post(
+        "/api/chat/photo",
+        data={"session_id": "photo-session"},
+        files={"file": ("part.svg", b"<svg onload=alert(1)>", "image/svg+xml")},
+    )
+    assert bad.status_code == 400
+
+
+def test_chat_photo_without_vision_asks_for_product_details(client, monkeypatch, tmp_path):
+    import app.uploads as uploads
+
+    monkeypatch.setattr(uploads, "CHAT_IMAGE_DIR", tmp_path)
+    monkeypatch.setattr(engine_module, "llm_extract_image", lambda *a, **k: None)
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    response = client.post(
+        "/api/chat/photo",
+        data={"session_id": "photo-fallback"},
+        files={"file": ("part.png", png, "image/png")},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["intent"] == "photo"
+    assert data["products"] == []
+    assert "part number" in data["reply"].lower()
+
+
+# ===========================================================================
 # Optional LLM behaviour (mocked - no network access needed)
 # ===========================================================================
 def test_llm_fallback_only_supplies_entities_and_never_prices(chat, monkeypatch):

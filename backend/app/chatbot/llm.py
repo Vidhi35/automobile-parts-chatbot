@@ -12,6 +12,7 @@ Supported providers (free tiers available):
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -149,6 +150,39 @@ def _call_gemini(model: str, user_prompt: str) -> str:
         json={
             "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {
+                "temperature": 0,
+                "maxOutputTokens": 400,
+                "responseMimeType": "application/json",
+            },
+        },
+        timeout=settings.LLM_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    data = response.json()
+    return data["candidates"][0]["content"]["parts"][0]["text"] or ""
+
+
+def _call_gemini_image(model: str, user_prompt: str, image_bytes: bytes, mime_type: str) -> str:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    image_b64 = base64.b64encode(image_bytes).decode("ascii")
+    response = httpx.post(
+        url,
+        headers={
+            "x-goog-api-key": settings.GEMINI_API_KEY.strip(),
+            "Content-Type": "application/json",
+        },
+        json={
+            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"inlineData": {"mimeType": mime_type, "data": image_b64}},
+                        {"text": user_prompt},
+                    ],
+                }
+            ],
             "generationConfig": {
                 "temperature": 0,
                 "maxOutputTokens": 400,
@@ -309,5 +343,48 @@ def llm_extract(message: str, catalog: Catalog) -> Optional[Dict[str, Any]]:
     data = _parse_json(raw_text)
     if data is None:
         logger.warning("LLM provider '%s' returned non-JSON output", provider)
+        return None
+    return validate_llm_result(data, catalog)
+
+
+def vision_enabled() -> bool:
+    """Gemini vision is available when Gemini is enabled/auto and a key is configured."""
+    provider = (settings.LLM_PROVIDER or "auto").strip().lower()
+    if provider not in ("auto", "gemini"):
+        return False
+    return bool((settings.GEMINI_API_KEY or "").strip())
+
+
+def llm_extract_image(
+    image_bytes: bytes,
+    mime_type: str,
+    catalog: Catalog,
+    caption: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Identify a spare part from a customer photo using Gemini vision.
+
+    Returns validated intent/entities (never prices or stock) or None when
+    vision is disabled or the provider fails.
+    """
+    if not vision_enabled():
+        return None
+    model = settings.GEMINI_MODEL
+    image_prompt = (
+        f"{build_catalog_context(catalog)}\n"
+        "The customer sent a PHOTO of an automobile spare part. Identify the part shown "
+        "and, if visible, the vehicle/company it belongs to. Use the catalogue categories "
+        "above for the category field. If no category matches, put a short part description "
+        "in product_name. Never guess prices, stock, part numbers or order IDs.\n"
+        f"CUSTOMER CAPTION: {caption or '(none)'}\n\n"
+        "Return only the JSON object."
+    )
+    try:
+        raw_text = _call_gemini_image(model, image_prompt, image_bytes, mime_type)
+    except Exception as exc:
+        logger.warning("Gemini vision failed, falling back to text/rule NLU: %s", exc)
+        return None
+    data = _parse_json(raw_text)
+    if data is None:
+        logger.warning("Gemini vision returned non-JSON output")
         return None
     return validate_llm_result(data, catalog)
