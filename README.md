@@ -222,10 +222,12 @@ The chatbot works **fully without any API key** using the rule-based engine. Add
 2. Put it in `backend/.env`:
    ```env
    LLM_PROVIDER=auto
-   GROQ_API_KEY=gsk_xxxxxxxxxxxxxxxx
+   GROQ_API_KEY=<your-groq-api-key>
    # or
-   GEMINI_API_KEY=AIzaSyxxxxxxxxxxxxxxxx
+   GEMINI_API_KEY=<your-gemini-api-key>
    ```
+
+   > **Never commit `backend/.env`** — it is already listed in `.gitignore`. Keep real keys only in that local file (or in server/hosting environment variables) and share only `backend/.env.example`, which has empty key placeholders.
 3. Restart the backend. `GET /api/meta` and `GET /api/chat/config` will report `llm_enabled: true` and the active provider.
 
 Provider selection (`LLM_PROVIDER=auto`): **Groq if `GROQ_API_KEY` is set → else Gemini if `GEMINI_API_KEY` is set → else none**. Setting `LLM_PROVIDER=groq` or `gemini` forces that provider (no key ⇒ disabled, no silent fallback to the other provider).
